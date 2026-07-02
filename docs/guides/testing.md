@@ -3,14 +3,22 @@
 `C3Http`'s built-in `Mock` class makes testing with [GUT](https://github.com/bitwes/Gut) easy. `C3Http.Mock` lets you test code that calls `C3Http.request()` without touching the network. Install it in `before_each` and uninstall in `after_each` — every `await C3Http.request(...)` in your code is intercepted for the duration:
 
 ```gdscript
+extends GutTest
+
 var mock: C3Http.Mock
 
 func before_each() -> void:
-    mock = C3Http.Mock.new()
-    mock.install()
+	mock = C3Http.Mock.new()
+	mock.install()
 
 func after_each() -> void:
-    mock.uninstall()
+	mock.uninstall()
+
+func test_fetches_todo() -> void:
+	mock.stub().ok({"title": "hello"})
+	var res := await C3Http.request("https://api.example.com/todos/1")
+	assert_eq(res.json["title"], "hello")
+	assert_eq(mock.call_count, 1)
 ```
 
 ## Stubbing responses
