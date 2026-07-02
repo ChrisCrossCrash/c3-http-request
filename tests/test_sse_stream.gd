@@ -6,10 +6,10 @@ extends GutTest
 ## test_sse_parsing.gd). Covers the failure paths through request(), which the
 ## pure parser tests can't reach.
 class TestSSEStream extends GutTest:
-	var _server: _IdleSSEServer
+	var _server: _TestServer
 
 	func before_each() -> void:
-		_server = _IdleSSEServer.new()
+		_server = _TestServer.new()
 
 	func after_each() -> void:
 		_server.stop()
@@ -18,7 +18,16 @@ class TestSSEStream extends GutTest:
 	# the timed-out Response — the idle timeout is how a severed long-lived stream
 	# usually ends, and it's exactly when a reconnecting caller needs the backoff.
 	func test_idle_timeout_preserves_parsed_retry() -> void:
-		var port := _server.start("retry: 5000\n\n")
+		var preamble := "retry: 5000\n\n"
+		# Chunked so the client stays in STATUS_BODY awaiting more chunks; the
+		# preamble is ASCII, so its character count is its byte length.
+		var chunk := "%x\r\n%s\r\n" % [preamble.length(), preamble]
+		var port := _server.start((
+			"HTTP/1.1 200 OK\r\n"
+			+ "Content-Type: text/event-stream\r\n"
+			+ "Transfer-Encoding: chunked\r\n\r\n"
+			+ chunk
+		), true)
 		assert_ne(port, 0, "server failed to bind")
 
 		var opts := C3Http.Options.new()
@@ -43,26 +52,62 @@ class TestSSEStream extends GutTest:
 		assert_eq(res.error.kind, C3Http.RequestError.Kind.TIMEOUT)
 		assert_eq(res.sse_retry_ms, 5000, "the parsed retry: hint must survive the timeout")
 
+	# A non-2xx response with on_sse_event set must fall back to ordinary body
+	# collection instead of incremental SSE parsing, so the error body lands on
+	# Response.body and the sink never fires.
+	func test_non_2xx_body_is_collected_not_streamed() -> void:
+		var body := "not found"
+		var port := _server.start((
+			"HTTP/1.1 404 Not Found\r\n"
+			+ "Content-Type: text/plain\r\n"
+			+ "Content-Length: %d\r\n\r\n%s" % [body.to_utf8_buffer().size(), body]
+		))
+		assert_ne(port, 0, "server failed to bind")
 
-# Accepts one connection, sends a 200 text/event-stream response (chunked) with a
-# caller-supplied SSE preamble, then holds the socket open and idle — never
-# sending the terminating chunk — so the client hits its idle timeout rather than
-# a clean stream close.
-class _IdleSSEServer:
+		var sink_calls := []
+		var opts := C3Http.Options.new()
+		opts.on_sse_event = func(data: String, event_type: String, id: String) -> void:
+			sink_calls.append([data, event_type, id])
+
+		var res: C3Http.Response = await (
+			C3Http
+			._Impl
+			.new()
+			.request(
+				"http://127.0.0.1:%d/" % port,
+				PackedStringArray(),
+				HTTPClient.METHOD_GET,
+				"",
+				opts
+			)
+		)
+
+		assert_false(res.ok, "a 404 status should not be ok")
+		assert_eq(res.status, 404)
+		assert_eq(res.body.get_string_from_utf8(), "not found")
+		assert_eq(sink_calls.size(), 0, "the SSE sink must not fire for a non-2xx response")
+
+
+# Accepts one connection, sends the given raw HTTP response, then either holds
+# the socket open and idle (stall=true, so the client hits its idle timeout
+# rather than a clean stream close) or closes normally (stall=false).
+class _TestServer:
 	var port := 0
 	var _server := TCPServer.new()
 	var _thread := Thread.new()
 	var _stop := false
-	var _preamble := ""
+	var _response := PackedByteArray()
+	var _stall := false
 
-	func start(preamble: String) -> int:
+	func start(response: String, stall: bool = false) -> int:
 		for candidate: int in range(38900, 39000):
 			if _server.listen(candidate, "127.0.0.1") == OK:
 				port = candidate
 				break
 		if port == 0:
 			return 0
-		_preamble = preamble
+		_response = response.to_utf8_buffer()
+		_stall = stall
 		_thread.start(_serve)
 		return port
 
@@ -77,23 +122,14 @@ class _IdleSSEServer:
 		if peer == null:
 			return
 		_drain_request(peer)
-		# Chunked so the client stays in STATUS_BODY awaiting more chunks; the
-		# preamble is ASCII, so its character count is its byte length.
-		var chunk := "%x\r\n%s\r\n" % [_preamble.length(), _preamble]
-		peer.put_data((
-			"HTTP/1.1 200 OK\r\n"
-			+ "Content-Type: text/event-stream\r\n"
-			+ "Transfer-Encoding: chunked\r\n\r\n"
-			+ chunk
-		).to_utf8_buffer())
-		# Stall: stay connected but send nothing more until the client gives up or
-		# the test tears us down.
-		var deadline := Time.get_ticks_msec() + 5000
-		while not _stop and Time.get_ticks_msec() < deadline:
-			peer.poll()
-			if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-				break
-			OS.delay_msec(10)
+		peer.put_data(_response)
+		if _stall:
+			var deadline := Time.get_ticks_msec() + 5000
+			while not _stop and Time.get_ticks_msec() < deadline:
+				peer.poll()
+				if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+					break
+				OS.delay_msec(10)
 		peer.disconnect_from_host()
 
 	func _wait_for_connection() -> StreamPeerTCP:

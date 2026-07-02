@@ -178,10 +178,12 @@ class Options:
 	## [member C3Http.Response.body] stays empty and [method C3Http.request]
 	## resolves only when the stream closes (use [member C3Http.Options.cancellation_token] to
 	## stop it early). While streaming, [member C3Http.Options.accept_gzip] and
-	## [member C3Http.Options.download_file] are ignored, and [member C3Http.Options.timeout] becomes an idle
-	## timeout (maximum seconds between events) rather than a total deadline. A
-	## non-2xx response is collected normally, so [member C3Http.Response.ok],
-	## [member C3Http.Response.error], and the error body still work as usual. Both LF
+	## [member C3Http.Options.download_file] are ignored, and
+	## [member C3Http.Options.timeout] becomes an idle timeout (maximum seconds
+	## between events) rather than a total deadline. A non-2xx response is
+	## collected normally, so [member C3Http.Response.ok],
+	## [member C3Http.Response.error], and [member C3Http.Response.body] behave
+	## exactly as they would for a non-streaming request. Both LF
 	## ([code]\n\n[/code]) and CRLF ([code]\r\n\r\n[/code]) event delimiters are
 	## supported.
 	var on_sse_event: Callable = Callable()
