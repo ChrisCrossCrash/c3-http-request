@@ -47,6 +47,7 @@ lerp
 lerpf
 lihop
 linenums
+LINKSPAN
 maxf
 MBIT
 MBPS
