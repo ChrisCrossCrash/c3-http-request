@@ -9,7 +9,7 @@ opts.on_sse_event = func(data: String, event_type: String, last_event_id: String
 
 var res := await C3Http.request("https://api.example.com/stream", PackedStringArray(), HTTPClient.METHOD_GET, "", opts)
 if not res.ok:
-    push_error(str(res.error))  # non-2xx body is collected normally into res.error
+    push_error(str(res.error))  # non-2xx body is collected normally into res.body
 ```
 
 ## Behavior
