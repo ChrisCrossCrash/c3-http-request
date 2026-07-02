@@ -87,6 +87,49 @@ class TestSSEStream extends GutTest:
 		assert_eq(res.body.get_string_from_utf8(), "not found")
 		assert_eq(sink_calls.size(), 0, "the SSE sink must not fire for a non-2xx response")
 
+	# Cancelling mid-stream (not pre-flight) must abort the live body-reading loop
+	# with CANCELLED rather than waiting for the idle timeout — this is the actual
+	# mechanism a caller uses to stop a long-lived SSE stream (see cancellation.md).
+	func test_cancellation_mid_stream() -> void:
+		var preamble := "data: hello\n\n"
+		var chunk := "%x\r\n%s\r\n" % [preamble.length(), preamble]
+		var port := _server.start((
+			"HTTP/1.1 200 OK\r\n"
+			+ "Content-Type: text/event-stream\r\n"
+			+ "Transfer-Encoding: chunked\r\n\r\n"
+			+ chunk
+		), true)
+		assert_ne(port, 0, "server failed to bind")
+
+		var token := C3Http.CancellationToken.new()
+		var opts := C3Http.Options.new()
+		opts.timeout = 5.0  # long enough that cancellation, not the idle timeout, ends this
+		opts.cancellation_token = token
+		var event_count := [0]
+		opts.on_sse_event = func(_data: String, _event_type: String, _id: String) -> void:
+			event_count[0] += 1
+
+		# Fires independently of the request's own polling loop, simulating a
+		# caller cancelling from elsewhere while events are actively arriving.
+		get_tree().create_timer(0.2).timeout.connect(func() -> void: token.cancel())
+
+		var res: C3Http.Response = await (
+			C3Http
+			._Impl
+			.new()
+			.request(
+				"http://127.0.0.1:%d/" % port,
+				PackedStringArray(),
+				HTTPClient.METHOD_GET,
+				"",
+				opts
+			)
+		)
+
+		assert_false(res.ok, "a cancelled stream should not be ok")
+		assert_eq(res.error.kind, C3Http.RequestError.Kind.CANCELLED)
+		assert_eq(event_count[0], 1, "the preamble event should have already been delivered")
+
 
 # Accepts one connection, sends the given raw HTTP response, then either holds
 # the socket open and idle (stall=true, so the client hits its idle timeout
