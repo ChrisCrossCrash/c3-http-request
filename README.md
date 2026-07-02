@@ -81,107 +81,132 @@ Alternatively, download the latest release from [GitHub](https://github.com/Chri
 
 ## Quick start
 
+Install the addon (see [Installation](#installation) above) and `C3Http` is available immediately as a global class. Await its static `request()` method to make a request and get a typed `Response` object back:
+
 ```gdscript
 # GET
 var res := await C3Http.request("https://api.example.com/todos/1")
 if not res.ok:
-    push_error(str(res.error))
-    return
+	push_error(str(res.error))
+	return
 print(res.status)  # 200
+print(res.body)    # raw response body bytes (PackedByteArray)
 print(res.text)    # response body decoded as UTF-8
 print(res.json)    # response body parsed as JSON (Variant; null if invalid)
-print(res.body)    # raw response body bytes (PackedByteArray)
 
 # POST with a JSON body and custom headers
 var res2 := await C3Http.request(
-    "https://api.example.com/posts",
-    PackedStringArray([
-        "Content-Type: application/json",
-        "Authorization: Bearer " + token,
-    ]),
-    HTTPClient.METHOD_POST,
-    '{"title": "hello"}'
+	"https://api.example.com/posts",
+	PackedStringArray([
+		"Content-Type: application/json",
+		"Authorization: Bearer " + token,
+	]),
+	HTTPClient.METHOD_POST,
+	'{"title": "hello"}'
 )
 
 # POST a raw binary body (sent as-is, not UTF-8 encoded)
-var res_raw := await C3Http.request_raw(
-    "https://api.example.com/upload",
-    PackedStringArray(["Content-Type: application/octet-stream"]),
-    HTTPClient.METHOD_POST,
-    payload  # a PackedByteArray
+var res3 := await C3Http.request_raw(
+	"https://api.example.com/upload",
+	PackedStringArray(["Content-Type: application/octet-stream"]),
+	HTTPClient.METHOD_POST,
+	payload  # a PackedByteArray
 )
 
 # Per-request options
 var opts := C3Http.Options.new()
 opts.timeout = 10.0
-var res3 := await C3Http.request(url, PackedStringArray(), HTTPClient.METHOD_GET, "", opts)
+var res4 := await C3Http.request(url, PackedStringArray(), HTTPClient.METHOD_GET, "", opts)
 ```
 
 ## Response
 
-| Field          | Type                | Description                                                                                                                         |
-| -------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `ok`           | `bool`              | `true` when a 2xx status was received. Never affected by body content.                                                              |
-| `status`       | `int`               | HTTP status code, or `0` on transport failure.                                                                                      |
-| `headers`      | `PackedStringArray` | Response headers as `"Name: Value"` strings. Empty on transport failure.                                                            |
-| `body`         | `PackedByteArray`   | Raw response body bytes. Empty when `Options.download_file` is set or no body was received.                                         |
-| `text`         | `String`            | `body` decoded as UTF-8. Computed lazily on first access and cached.                                                                |
-| `json`         | `Variant`           | `body` parsed as JSON. Parsed lazily on first access and cached. `null` (and a pushed error) on invalid JSON.                       |
-| `error`        | `RequestError`      | Error details when `ok` is `false`; `null` otherwise.                                                                               |
-| `sse_retry_ms` | `int`               | Server's last SSE `retry:` value (reconnect backoff, ms), or `-1` if none / not an SSE stream. See [SSE guide](docs/guides/sse.md). |
+Every call returns a `Response`, whether it succeeded or not. `ok` is the field you'll check most: `true` on a 2xx status, `false` for anything else (transport failure, timeout, or a non-2xx status). Beyond that, `status` and `headers` mirror what the server sent, and the body is available three ways depending on what you need: `body` as raw bytes, `text` decoded as UTF-8, or `json` parsed as a `Variant` — `text` and `json` are computed lazily on first access and cached, so reading them repeatedly is cheap.
 
-See the [Response reference](docs/api/C3Http.Response.md) for full details.
+```gdscript
+var res := await C3Http.request("https://api.example.com/todos/1")
+if not res.ok:
+	push_error(str(res.error))  # RequestError; See "Error handling" section.
+	return
+print(res.status)        # 200
+print(res.headers)       # PackedStringArray of "Name: Value" strings
+print(res.body)          # raw response body bytes (PackedByteArray)
+print(res.text)          # response body decoded as UTF-8
+print(res.json)          # response body parsed as JSON (Variant; null if invalid)
+```
+
+See the [`Response` reference](docs/api/C3Http.Response.md) for more information.
 
 ## Options
 
-| Property              | Type                | Default | Description                                                                                                                                                                                                                            |
-| --------------------- | ------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout`             | `float`             | `0.0`   | Maximum seconds to wait. `0.0` disables the timeout.                                                                                                                                                                                   |
-| `body_size_limit`     | `int`               | `-1`    | Maximum response body size in bytes. `-1` is unlimited.                                                                                                                                                                                |
-| `download_chunk_size` | `int`               | `65536` | Read buffer size in bytes.                                                                                                                                                                                                             |
-| `accept_gzip`         | `bool`              | `true`  | Inject `Accept-Encoding: gzip` and auto-decompress. Gzip only — deflate is intentionally unsupported (its raw-vs-zlib ambiguity makes it unreliable).                                                                                  |
-| `max_redirects`       | `int`               | `8`     | Maximum redirects to follow. `0` disables following.                                                                                                                                                                                   |
-| `use_threads`         | `bool`              | `false` | Run the polling loop on a background thread at OS speed instead of once per frame. Callbacks are auto-marshaled to the main thread. See [Threaded requests](docs/guides/threaded-requests.md).                                         |
-| `download_file`       | `String`            | `""`    | Path to stream the body to on disk. Empty keeps the body in memory.                                                                                                                                                                    |
-| `tls_options`         | `TLSOptions`        | `null`  | `null` uses `TLSOptions.client()`. Override for self-signed certificates.                                                                                                                                                              |
-| `http_proxy_host`     | `String`            | `""`    | Route plain `http://` requests through this proxy host. Empty = direct HTTP connection.                                                                                                                                                |
-| `http_proxy_port`     | `int`               | `-1`    | Port of `http_proxy_host`. Ignored when `http_proxy_host` is empty.                                                                                                                                                                    |
-| `https_proxy_host`    | `String`            | `""`    | Tunnel `https://` requests through this proxy host. Empty = direct HTTPS connection.                                                                                                                                                   |
-| `https_proxy_port`    | `int`               | `-1`    | Port of `https_proxy_host`. Ignored when `https_proxy_host` is empty.                                                                                                                                                                  |
-| `cancellation_token`  | `CancellationToken` | `null`  | Token for cancelling the request. `null` disables cancellation support. See [Cancellation](docs/guides/cancellation.md).                                                                                                               |
-| `on_sse_event`        | `Callable`          | empty   | When set, parse a 2xx body as an SSE stream and invoke this per event. See [Server-Sent Events](docs/guides/sse.md).                                                                                                                   |
-| `on_progress`         | `Callable`          | empty   | When set, invoke `(bytes_received, total_bytes)` per chunk as the body downloads. `total_bytes` is `-1` when the server sends no `Content-Length` (e.g. chunked responses). See [Download progress](docs/guides/download-progress.md). |
-| `on_status_changed`   | `Callable`          | empty   | When set, invoke `(status)` each time the `HTTPClient` status changes. See [Connection status](docs/guides/connection-status.md).                                                                                                      |
-| `session`             | `Session`           | `null`  | Connection pool for HTTP keep-alive reuse. `null` opens a fresh connection per call. See [Sessions (Keep-Alive)](docs/guides/sessions.md).                                                                                             |
+The optional last argument to `request()` lets you tune a single call without changing its shape. Most fields have sensible defaults and only need setting when you want non-default behavior — a timeout, a body size cap, a proxy, TLS overrides for self-signed certificates, or a background thread via `use_threads` (see [Threaded requests](#threaded-requests)). The more involved features — cancellation, SSE, download progress, connection status, and session reuse — each get their own section below with a working example.
 
-See the [Options reference](docs/api/C3Http.Options.md) for full details.
+```gdscript
+var opts := C3Http.Options.new()
+opts.timeout = 10.0
+opts.max_redirects = 0
+var res := await C3Http.request(url, PackedStringArray(), HTTPClient.METHOD_GET, "", opts)
+```
+
+See the [`Options` reference](docs/api/C3Http.Options.md) for more information.
 
 ## Error handling
 
-When `res.ok` is `false`, `res.error` is a `RequestError` describing what went wrong. Its `kind` field categorizes the failure:
+When `res.ok` is `false`, `res.error` is a `RequestError` describing what went wrong, so you can react differently to a timeout than to a 404 or a cancellation. Its `kind` field (a `RequestError.Kind` enum: `TRANSPORT`, `HTTP`, `CLIENT`, `TIMEOUT`, `CANCELLED`, `BODY_SIZE_LIMIT_EXCEEDED`) categorizes the failure, and `str(error)` gives a compact one-line summary for logging:
 
-| `kind`                                       | Meaning                                                                    |
-| -------------------------------------------- | -------------------------------------------------------------------------- |
-| `RequestError.Kind.TRANSPORT`                | No usable HTTP response (DNS, connection, TLS, or request could not start) |
-| `RequestError.Kind.HTTP`                     | A non-2xx status was received                                              |
-| `RequestError.Kind.CLIENT`                   | The request was rejected before being sent (e.g. an invalid argument)      |
-| `RequestError.Kind.TIMEOUT`                  | No response was received before `Options.timeout` elapsed                  |
-| `RequestError.Kind.CANCELLED`                | The request was cancelled via a `CancellationToken`                        |
-| `RequestError.Kind.BODY_SIZE_LIMIT_EXCEEDED` | The response body exceeded `Options.body_size_limit`                       |
+```gdscript
+if not res.ok:
+	if res.error.kind == C3Http.RequestError.Kind.TIMEOUT:
+		print("timed out, retrying...")
+	else:
+		push_error(str(res.error))  # e.g. "[http] status=404 Request failed with status 404."
+	return
+```
 
-`str(error)` produces a compact one-line summary: `[transport] Could not connect.` or `[http] status=404 Request failed with status 404.`
-
-See the [Errors reference](docs/api/C3Http.RequestError.md) for full details.
+See the [`RequestError` reference](docs/api/C3Http.RequestError.md) for more information.
 
 ## Cancellation
 
 Pass a `CancellationToken` via `Options.cancellation_token` and call `token.cancel()` from anywhere to abandon an in-flight request. The polling loop checks the token between iterations and returns a `Response` with `error.kind == CANCELLED`.
 
-See the [Cancellation guide](docs/guides/cancellation.md) for usage and examples.
+```gdscript
+var token := C3Http.CancellationToken.new()
+var opts := C3Http.Options.new()
+opts.cancellation_token = token
+
+var request := C3Http.request(
+	"https://api.example.com/slow",
+	PackedStringArray(),
+	HTTPClient.METHOD_GET,
+	"",
+	opts
+)
+get_tree().create_timer(2.0).timeout.connect(token.cancel)
+
+var res := await request
+if not res.ok and res.error.kind == C3Http.RequestError.Kind.CANCELLED:
+	print("request cancelled")
+```
+
+See the [Cancellation guide](docs/guides/cancellation.md) and [`C3Http.CancellationToken` reference](docs/api/C3Http.CancellationToken.md) for usage and examples.
 
 ## Server-Sent Events (SSE)
 
-Set `Options.on_sse_event` to a `Callable` to consume a streaming `text/event-stream` response. The callback fires once per event as events arrive, and the `await` resolves to a final `Response` once the stream closes. `Response.sse_retry_ms` surfaces the server's `retry:` backoff for reconnects.
+Set `Options.on_sse_event` to a `Callable` to consume a streaming `text/event-stream` response. The callback fires once per event — `on_sse_event.call(data, event_type, last_event_id)` — as events arrive, and the `await` resolves to a final `Response` once the stream closes. `Response.sse_retry_ms` surfaces the server's `retry:` backoff for reconnects.
+
+```gdscript
+var opts := C3Http.Options.new()
+opts.on_sse_event = func(data: String, event_type: String, last_event_id: String) -> void:
+	print("[%s] %s" % [event_type, data])
+
+var res := await C3Http.request(
+	"https://api.example.com/stream",
+	PackedStringArray(),
+	HTTPClient.METHOD_GET,
+	"",
+	opts
+)
+```
 
 See the [SSE guide](docs/guides/sse.md) for full details, including reconnect patterns.
 
@@ -189,11 +214,39 @@ See the [SSE guide](docs/guides/sse.md) for full details, including reconnect pa
 
 Set `Options.on_progress` to a `Callable` to track a download as it arrives. The callback fires once per chunk — `on_progress.call(bytes_received, total_bytes)` — where `total_bytes` is the `Content-Length` or `-1` when the server doesn't send one.
 
+```gdscript
+var opts := C3Http.Options.new()
+opts.on_progress = func(bytes_received: int, total_bytes: int) -> void:
+	print("%d / %d" % [bytes_received, total_bytes])
+
+var res := await C3Http.request(
+	"https://api.example.com/large-file",
+	PackedStringArray(),
+	HTTPClient.METHOD_GET,
+	"",
+	opts
+)
+```
+
 See the [Download progress guide](docs/guides/download-progress.md) for usage and examples.
 
 ## Connection status
 
 Set `Options.on_status_changed` to a `Callable` to observe the underlying `HTTPClient` as it advances through its lifecycle — the equivalent of `HTTPRequest`'s `get_http_client_status()`. The callback fires once per change with an `HTTPClient.Status` value.
+
+```gdscript
+var opts := C3Http.Options.new()
+opts.on_status_changed = func(status: HTTPClient.Status) -> void:
+	print(status)
+
+var res := await C3Http.request(
+	"https://api.example.com/todos/1",
+	PackedStringArray(),
+	HTTPClient.METHOD_GET,
+	"",
+	opts
+)
+```
 
 See the [Connection status guide](docs/guides/connection-status.md) for usage and examples.
 
@@ -201,11 +254,37 @@ See the [Connection status guide](docs/guides/connection-status.md) for usage an
 
 By default the polling loop yields to the scene tree once per frame (the same cadence as `HTTPRequest`). Set `Options.use_threads` to `true` to run the loop on a dedicated background thread that polls at OS speed — lowering latency for fast endpoints and keeping the main thread free during large or streaming downloads. The `await` API is unchanged; callbacks are auto-marshaled back to the main thread.
 
+```gdscript
+var opts := C3Http.Options.new()
+opts.use_threads = true
+var res := await C3Http.request(
+	"https://api.example.com/todos/1",
+	PackedStringArray(),
+	HTTPClient.METHOD_GET,
+	"",
+	opts
+)
+```
+
 See the [Threaded requests guide](docs/guides/threaded-requests.md) for details and caveats.
 
 ## Sessions (Keep-Alive)
 
 Set `Options.session` to a `Session` object to pool and reuse connections across calls to the same host, skipping the TCP/TLS handshake on subsequent requests. `Session` exposes `max_connections_per_host` (default `6`) and `idle_timeout` (default `60.0` seconds). Call `session.close()` to release all pooled connections early.
+
+```gdscript
+var session := C3Http.Session.new()
+var opts := C3Http.Options.new()
+opts.session = session
+
+for i in 5:
+	var res := await C3Http.request(
+		"https://api.example.com/todos/%d" % i,
+		PackedStringArray(), HTTPClient.METHOD_GET,
+		"",
+		opts
+	)
+```
 
 See the [Sessions guide](docs/guides/sessions.md) for usage and examples.
 
@@ -213,4 +292,23 @@ See the [Sessions guide](docs/guides/sessions.md) for usage and examples.
 
 `C3Http.Mock` intercepts all `request()` calls in tests without touching the network. Install it in `before_each` and uninstall in `after_each`; register canned responses with `mock.stub()` and assert outgoing calls via `mock.calls` / `mock.call_count` / `mock.last_call`.
 
-See the [Testing guide](docs/guides/testing.md) for full usage, including stubbing and call assertions.
+```gdscript
+extends GutTest
+
+var mock: C3Http.Mock
+
+func before_each() -> void:
+	mock = C3Http.Mock.new()
+	mock.install()
+
+func after_each() -> void:
+	mock.uninstall()
+
+func test_fetches_todo() -> void:
+	mock.stub().ok({"title": "hello"})
+	var res := await C3Http.request("https://api.example.com/todos/1")
+	assert_eq(res.json["title"], "hello")
+	assert_eq(mock.call_count, 1)
+```
+
+See the [Testing guide](docs/guides/testing.md) and [`Mock` reference](docs/api/C3Http.Mock.md) for full usage, including stubbing and call assertions. For a real-world example, see the [tests/test_public_api.gd](tests/test_public_api.gd) file, which use the `Mock` class to verify the public API of `C3Http` without touching the network.
