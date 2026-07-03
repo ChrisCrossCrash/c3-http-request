@@ -167,25 +167,40 @@ See the [`RequestError` reference](docs/api/C3Http.RequestError.md) for more inf
 
 ## Cancellation
 
-Pass a `CancellationToken` via `Options.cancellation_token` and call `token.cancel()` from anywhere to abandon an in-flight request. The polling loop checks the token between iterations and returns a `Response` with `error.kind == CANCELLED`.
+Pass a `CancellationToken` via `Options.cancellation_token` and call `token.cancel()` from anywhere to abandon an in-flight request. The polling loop checks the token between iterations and returns a `Response` with `error.kind == CANCELLED`. This is for abandoning a request because it's no longer needed — a user backing out of an action, a newer request superseding an older one — not for bounding how long a request may take; use `Options.timeout` for that.
 
 ```gdscript
-var token := C3Http.CancellationToken.new()
-var opts := C3Http.Options.new()
-opts.cancellation_token = token
+class_name Game
+extends Node2D
 
-var request := C3Http.request(
-	"https://api.example.com/slow",
-	PackedStringArray(),
-	HTTPClient.METHOD_GET,
-	"",
-	opts
-)
-get_tree().create_timer(2.0).timeout.connect(token.cancel)
+var _token: C3Http.CancellationToken
 
-var res := await request
-if not res.ok and res.error.kind == C3Http.RequestError.Kind.CANCELLED:
-	print("request cancelled")
+
+func _ready() -> void:
+	cancel_button.pressed.connect(_on_cancel_pressed)
+	_load_profile()
+
+
+func _on_cancel_pressed() -> void:
+	_token.cancel()
+
+
+func _load_profile() -> void:
+	_token = C3Http.CancellationToken.new()
+	var opts := C3Http.Options.new()
+	opts.cancellation_token = _token
+
+	var res := await C3Http.request(
+		"https://api.example.com/profile",
+		PackedStringArray(),
+		HTTPClient.METHOD_GET,
+		"",
+		opts
+	)
+	if not res.ok and res.error.kind == C3Http.RequestError.Kind.CANCELLED:
+		print("profile load cancelled")
+		return
+	# ...handle res...
 ```
 
 See the [Cancellation guide](docs/guides/cancellation.md) and [`C3Http.CancellationToken` reference](docs/api/C3Http.CancellationToken.md) for usage and examples.

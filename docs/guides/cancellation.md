@@ -1,18 +1,37 @@
 # Cancellation
 
-Pass a `CancellationToken` via `Options.cancellation_token` and call `token.cancel()` from anywhere — another coroutine, a signal handler, a button press. The polling loop checks the token between iterations and, once cancelled, abandons the request and returns a `Response` with `error.kind == CANCELLED`.
+Pass a `CancellationToken` via `Options.cancellation_token` and call `token.cancel()` from anywhere — another coroutine, a signal handler, a button press. The polling loop checks the token between iterations and, once cancelled, abandons the request and returns a `Response` with `error.kind == CANCELLED`. Reach for cancellation when the _caller_ decides a response is no longer needed.
 
 ```gdscript
-var token := C3Http.CancellationToken.new()
-var opts := C3Http.Options.new()
-opts.cancellation_token = token
+class_name Game
+extends Node2D
 
-# In another coroutine or signal handler:
-token.cancel()
+var _token: C3Http.CancellationToken
 
-var res := await C3Http.request(url, PackedStringArray(), HTTPClient.METHOD_GET, "", opts)
-if not res.ok and res.error.kind == C3Http.RequestError.Kind.CANCELLED:
-    print("Cancelled.")
+
+func _ready() -> void:
+	cancel_button.pressed.connect(_on_cancel_pressed)
+	_load_profile()
+
+
+func _on_cancel_pressed() -> void:
+	_token.cancel()
+
+
+func _load_profile() -> void:
+	_token = C3Http.CancellationToken.new()
+	var opts := C3Http.Options.new()
+	opts.cancellation_token = _token
+
+	var res := await C3Http.request(
+		"https://api.example.com/profile",
+		PackedStringArray(),
+		HTTPClient.METHOD_GET,
+		"",
+		opts
+	)
+	if not res.ok and res.error.kind == C3Http.RequestError.Kind.CANCELLED:
+		print("Cancelled.")
 ```
 
-To stop an SSE stream early, cancel the same token — the `await` resolves with `Kind.CANCELLED`.
+SSE requests are cancelled the same way: pass a `CancellationToken` via `Options.cancellation_token`, and calling `token.cancel()` stops the stream early — the `await` resolves with `res.ok == false` and `res.error.kind == C3Http.RequestError.Kind.CANCELLED`.
