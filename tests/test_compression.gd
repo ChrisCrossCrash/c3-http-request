@@ -237,6 +237,10 @@ class TestMaybeDecompressBody extends GutTest:
 			(result as C3Http.RequestError).kind,
 			C3Http.RequestError.Kind.BODY_SIZE_LIMIT_EXCEEDED
 		)
+		assert_eq(
+			(result as C3Http.RequestError).result,
+			HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED
+		)
 
 	func test_corrupt_gzip_body_fails() -> void:
 		# A garbage body labelled gzip can't be decoded; the streaming decoder reports
@@ -253,6 +257,10 @@ class TestMaybeDecompressBody extends GutTest:
 		assert_eq(
 			(result as C3Http.RequestError).kind,
 			C3Http.RequestError.Kind.TRANSPORT
+		)
+		assert_eq(
+			(result as C3Http.RequestError).result,
+			HTTPRequest.RESULT_BODY_DECOMPRESS_FAILED
 		)
 		# StreamPeerGZIP logs an engine error on malformed input; assert it so GUT
 		# treats the expected log as handled rather than an unexpected failure.

@@ -32,6 +32,7 @@ func _ready() -> void:
 - Cancellation token — cancel an in-flight request from another coroutine or signal handler
 - Connection status — pass an `on_status_changed` callback to observe the `HTTPClient` lifecycle (resolving, connecting, requesting, body)
 - Built-in test mock — `C3Http.Mock` intercepts all requests in tests without a network, with stubs to configure responses and a call log for assertions
+- `C3HTTPRequest` node — a drop-in replacement for the native `HTTPRequest` node with the same API, backed by `C3Http` and a shared keep-alive connection pool
 
 ## Comparison with HTTPRequest
 
@@ -119,6 +120,27 @@ opts.timeout = 10.0
 var res4 := await C3Http.request(url, PackedStringArray(), HTTPClient.METHOD_GET, "", opts)
 ```
 
+## Drop-in HTTPRequest replacement
+
+If you have existing code built around Godot's native `HTTPRequest` node, the `C3HTTPRequest` node is a drop-in replacement: the same properties (`timeout`, `accept_gzip`, `download_file`, ...), the same methods (`request()`, `request_raw()`, `cancel_request()`, `get_http_client_status()`, ...), and the same `request_completed(result, response_code, headers, body)` signal — including native quirks like reporting a non-2xx response as `RESULT_SUCCESS` with the status in `response_code`. Swap the node type and everything keeps working.
+
+The gains are under the hood: every `C3HTTPRequest` in the process shares one keep-alive connection pool, so sequential requests to the same host — even from different nodes — reuse a warm connection instead of paying TCP and TLS setup each time (~125 ms per request in the [benchmarks](#benchmarks)), and downloads drain every available chunk per frame rather than one.
+
+```gdscript
+var http := C3HTTPRequest.new()
+add_child(http)
+http.timeout = 10.0
+http.request_completed.connect(_on_request_completed)
+http.request("https://api.example.com/todos/1")
+
+
+func _on_request_completed(result: int, response_code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result == HTTPRequest.RESULT_SUCCESS and response_code == 200:
+		print(body.get_string_from_utf8())
+```
+
+The synchronous return codes match native too, including the obscure ones: an unparsable URL returns `ERR_INVALID_PARAMETER`, and a host too short to ever be valid returns `ERR_CANT_CONNECT` while still emitting the deferred `RESULT_CANT_CONNECT` signal, exactly as native does. The one behavioral divergence is that `accept_gzip` advertises and decodes only gzip, never deflate. If you're writing new code, prefer the nodeless `C3Http.request()` API — the node exists for compatibility and doesn't expose the richer `Response`, SSE, or mock-friendly `await` surface.
+
 ## Response
 
 Every call returns a `Response`, whether it succeeded or not. `ok` is the field you'll check most: `true` on a 2xx status, `false` for anything else (transport failure, timeout, or a non-2xx status). Beyond that, `status` and `headers` mirror what the server sent, and the body is available three ways depending on what you need: `body` as raw bytes, `text` decoded as UTF-8, or `json` parsed as a `Variant` — `text` and `json` are computed lazily on first access and cached, so reading them repeatedly is cheap.
@@ -162,6 +184,8 @@ if not res.ok:
 		push_error(str(res.error))  # e.g. "[http] status=404 Request failed with status 404."
 	return
 ```
+
+When you need more detail than `kind` provides, `error.result` carries the equivalent `HTTPRequest.Result` code — `RESULT_CANT_RESOLVE`, `RESULT_TLS_HANDSHAKE_ERROR`, `RESULT_NO_RESPONSE`, and so on — so a DNS failure can be handled differently from a refused connection without parsing the message string.
 
 See the [`RequestError` reference](docs/api/C3Http.RequestError.md) for more information.
 

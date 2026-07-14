@@ -332,6 +332,37 @@ class TestRedirectCrossOriginHeaders extends GutTest:
 		assert_true(found, "Non-sensitive headers must still be forwarded cross-origin")
 
 
+## A 3xx that stops being followed only because the redirect budget is spent
+## must carry the native-equivalent RESULT_REDIRECT_LIMIT_REACHED code.
+class TestRedirectLimitResult extends GutTest:
+	var _server: _RedirectServer
+
+	func before_each() -> void:
+		_server = _RedirectServer.new()
+
+	func after_each() -> void:
+		_server.stop()
+
+	func test_exhausted_redirect_budget_is_redirect_limit_reached() -> void:
+		var port := _server.start("http://127.0.0.1:1/never-followed")
+		assert_ne(port, 0, "redirect server failed to bind")
+		var opts := C3Http.Options.new()
+		opts.max_redirects = 0
+		var res: C3Http.Response = await C3Http._Impl.new().request(
+			"http://127.0.0.1:%d/" % port,
+			PackedStringArray(),
+			HTTPClient.METHOD_GET,
+			"",
+			opts
+		)
+		assert_false(res.ok)
+		assert_eq(res.error.kind, C3Http.RequestError.Kind.HTTP)
+		assert_eq(res.error.status, 302)
+		assert_eq(
+			res.error.result, HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED
+		)
+
+
 ## Same-origin redirects (same host and port) must preserve all caller headers,
 ## including Authorization, so authenticated API chains are not broken.
 class TestRedirectSameOriginHeaders extends GutTest:

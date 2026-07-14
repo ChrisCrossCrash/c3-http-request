@@ -287,6 +287,46 @@ class TestRequestError extends GutTest:
 		e.message = "Not found."
 		assert_string_contains(str(e), "[http]")
 
+	func test_default_result() -> void:
+		assert_eq(RequestError.new().result, HTTPRequest.RESULT_REQUEST_FAILED)
+
+	func test_transport_default_result() -> void:
+		assert_eq(
+			RequestError.transport("Down.").result,
+			HTTPRequest.RESULT_CONNECTION_ERROR
+		)
+
+	func test_transport_result_override() -> void:
+		var e := RequestError.transport(
+			"No response received.", HTTPRequest.RESULT_NO_RESPONSE
+		)
+		assert_eq(e.result, HTTPRequest.RESULT_NO_RESPONSE)
+
+	func test_timed_out_result() -> void:
+		assert_eq(
+			RequestError.timed_out("Timed out.").result,
+			HTTPRequest.RESULT_TIMEOUT
+		)
+
+	func test_client_error_default_result() -> void:
+		assert_eq(
+			RequestError.client_error("Bad URL.").result,
+			HTTPRequest.RESULT_REQUEST_FAILED
+		)
+
+	func test_client_error_result_override() -> void:
+		var e := RequestError.client_error(
+			"Cannot open download file.",
+			HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN
+		)
+		assert_eq(e.result, HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN)
+
+	func test_body_size_limit_exceeded_result() -> void:
+		assert_eq(
+			RequestError.body_size_limit_exceeded("Too large.").result,
+			HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED
+		)
+
 
 ## Tests for [C3Http.Response] defaults.
 class TestResponse extends GutTest:

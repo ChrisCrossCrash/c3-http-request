@@ -1,6 +1,7 @@
 absolutizing
 ADPCM
 alives
+autem
 autofree
 bbcode
 bindv
@@ -25,6 +26,7 @@ dall
 dalle
 deadzone
 deepdml
+delectus
 desync
 doctool
 elif
@@ -70,6 +72,7 @@ ONNX
 onready
 pdefault
 pname
+PREDELETE
 pymdownx
 qdisc
 randf
@@ -92,7 +95,9 @@ superfences
 tokenwise
 tscn
 tweens
+UNCONFIGURED
 undecoded
+unopenable
 unroutable
 usec
 USEC

@@ -6,7 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased] - TBD
 
+### Added
+
+- `C3HTTPRequest` — a new node that is a drop-in replacement for Godot's native `HTTPRequest`: identical properties, methods, synchronous `Error` return codes, and `request_completed` signal shape. The gains are under the hood — every `C3HTTPRequest` in the process shares one keep-alive connection pool, so sequential requests to the same host (even from different nodes) reuse the connection instead of paying setup and TLS handshake each time. Note: versions before 0.4.0 used the name `C3HTTPRequest` for what is now the static `C3Http` class; code still calling the old static API will fail loudly rather than silently misbehave.
+- `RequestError.result` — the equivalent `HTTPRequest.Result` code for every failure (e.g. `RESULT_CANT_RESOLVE`, `RESULT_TLS_HANDSHAKE_ERROR`, `RESULT_NO_RESPONSE`). `kind` remains the broad control-flow category; `result` now carries the specific cause that was previously only prose in `message`. For `Kind.HTTP` errors it is `RESULT_SUCCESS` (matching how native reports non-2xx responses), except an exhausted redirect budget, which reports `RESULT_REDIRECT_LIMIT_REACHED`.
+
 ### Fixed
+
+- Failures while writing a `download_file` to disk (e.g. the volume filling up mid-download) are now detected: the partial file is removed and the request fails with a `CLIENT` error carrying `RESULT_DOWNLOAD_FILE_WRITE_ERROR`, instead of being silently ignored.
 
 - On the web export, an extra poll is now issued right after connecting, since `HTTPClientWeb` only advances once per frame and would otherwise be polled twice in the same frame (triggering a "polled multiple times" warning).
 

@@ -301,12 +301,24 @@ class RequestError:
 	var message := ""
 	## HTTP status code, or [code]0[/code] when not applicable.
 	var status := 0
+	## The equivalent [enum HTTPRequest.Result] code, matching what the native
+	## [HTTPRequest] node would report for the same failure. [member C3Http.RequestError.kind]
+	## stays the broad control-flow category; this carries the specific cause.
+	## For [constant C3Http.RequestError.Kind.HTTP] errors this is
+	## [constant HTTPRequest.RESULT_SUCCESS] (native reports a non-2xx response as
+	## success, with the status in [code]response_code[/code]) unless the redirect
+	## budget was exhausted.
+	var result: HTTPRequest.Result = HTTPRequest.RESULT_REQUEST_FAILED
 
 	## Builds an error for a transport-level failure with no usable HTTP response.
-	static func transport(p_message: String) -> RequestError:
+	static func transport(
+		p_message: String,
+		p_result: HTTPRequest.Result = HTTPRequest.RESULT_CONNECTION_ERROR
+	) -> RequestError:
 		var e := RequestError.new()
 		e.kind = Kind.TRANSPORT
 		e.message = p_message
+		e.result = p_result
 		return e
 
 	## Builds an error for a request that received no response before the timeout.
@@ -314,13 +326,18 @@ class RequestError:
 		var e := RequestError.new()
 		e.kind = Kind.TIMEOUT
 		e.message = p_message
+		e.result = HTTPRequest.RESULT_TIMEOUT
 		return e
 
 	## Builds an error for a request rejected before being sent.
-	static func client_error(p_message: String) -> RequestError:
+	static func client_error(
+		p_message: String,
+		p_result: HTTPRequest.Result = HTTPRequest.RESULT_REQUEST_FAILED
+	) -> RequestError:
 		var e := RequestError.new()
 		e.kind = Kind.CLIENT
 		e.message = p_message
+		e.result = p_result
 		return e
 
 	## Builds an error for a caller-initiated cancellation.
@@ -335,6 +352,7 @@ class RequestError:
 		var e := RequestError.new()
 		e.kind = Kind.BODY_SIZE_LIMIT_EXCEEDED
 		e.message = p_message
+		e.result = HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED
 		return e
 
 	func _to_string() -> String:
@@ -758,7 +776,9 @@ class _Impl:
 					url, custom_headers, method, request_data, options,
 					redirects_left, _on_worker, start_ms, true
 				)
-			return _fail(RequestError.transport("No response received."))
+			return _fail(RequestError.transport(
+				"No response received.", HTTPRequest.RESULT_NO_RESPONSE
+			))
 
 		var status := client.get_response_code()
 		var resp_headers: PackedStringArray = client.get_response_headers()
@@ -790,7 +810,8 @@ class _Impl:
 			file = FileAccess.open(options.download_file, FileAccess.WRITE)
 			if file == null:
 				return _fail(RequestError.client_error(
-					"Cannot open download file: \"%s\"." % options.download_file
+					"Cannot open download file: \"%s\"." % options.download_file,
+					HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN
 				))
 		# When downloading to a file, decompress the body on the fly so the file
 		# holds decoded content rather than raw compressed bytes. SSE streams are
@@ -867,7 +888,8 @@ class _Impl:
 						file.close()
 						DirAccess.remove_absolute(options.download_file)
 						return _fail(RequestError.transport(
-							"Failed to decompress download stream."
+							"Failed to decompress download stream.",
+							HTTPRequest.RESULT_BODY_DECOMPRESS_FAILED
 						))
 					to_write = decoded["data"]
 				if (
@@ -880,7 +902,14 @@ class _Impl:
 						"Response body exceeded limit of %d bytes."
 						% options.body_size_limit
 					))
-				file.store_buffer(to_write)
+				if not file.store_buffer(to_write):
+					file.close()
+					DirAccess.remove_absolute(options.download_file)
+					return _fail(RequestError.client_error(
+						"Failed writing to download file: \"%s\"."
+						% options.download_file,
+						HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR
+					))
 				bytes_written += to_write.size()
 			else:
 				# In-memory limit here is on received (compressed) bytes. The
@@ -992,8 +1021,12 @@ class _Impl:
 					"Redirect limit (%d) reached at status %d; not following further."
 					% [options.max_redirects, status]
 				)
+				e.result = HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED
 			else:
 				e.message = "Request failed with status %d." % status
+				# Native reports a non-2xx response as RESULT_SUCCESS, carrying
+				# the status in response_code.
+				e.result = HTTPRequest.RESULT_SUCCESS
 			res.error = e
 		return res
 
@@ -1040,7 +1073,8 @@ class _Impl:
 			err = client.connect_to_host(parsed.host, parsed.port)
 		if err != OK:
 			return _fail(RequestError.transport(
-				"Failed to start connection (error %d)." % err
+				"Failed to start connection (error %d)." % err,
+				HTTPRequest.RESULT_CANT_CONNECT
 			))
 		var last_status := HTTPClient.STATUS_DISCONNECTED
 		while true:
@@ -1057,9 +1091,25 @@ class _Impl:
 			await _pump(tree, on_worker)
 		if client.get_status() != HTTPClient.STATUS_CONNECTED:
 			return _fail(RequestError.transport(
-				"Could not connect (status %d)." % client.get_status()
+				"Could not connect (status %d)." % client.get_status(),
+				_result_from_status(client.get_status())
 			))
 		return null
+
+	# Maps a connect-phase [enum HTTPClient.Status] failure to the equivalent
+	# [enum HTTPRequest.Result] code.
+	func _result_from_status(status: HTTPClient.Status) -> HTTPRequest.Result:
+		match status:
+			HTTPClient.STATUS_CANT_RESOLVE:
+				return HTTPRequest.RESULT_CANT_RESOLVE
+			HTTPClient.STATUS_CANT_CONNECT:
+				return HTTPRequest.RESULT_CANT_CONNECT
+			HTTPClient.STATUS_TLS_HANDSHAKE_ERROR:
+				return HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR
+			HTTPClient.STATUS_CONNECTION_ERROR:
+				return HTTPRequest.RESULT_CONNECTION_ERROR
+			_:
+				return HTTPRequest.RESULT_CANT_CONNECT
 
 	# Yields between polls. On a worker thread it sleeps briefly and returns
 	# synchronously — the await never suspends, so request() runs straight through
@@ -1318,7 +1368,10 @@ class _Impl:
 			decoder, body_bytes, read_size, body_size_limit
 		)
 		if not decoded["ok"]:
-			return RequestError.transport("Failed to decompress response body.")
+			return RequestError.transport(
+				"Failed to decompress response body.",
+				HTTPRequest.RESULT_BODY_DECOMPRESS_FAILED
+			)
 		var out: PackedByteArray = decoded["data"]
 		if body_size_limit >= 0 and out.size() > body_size_limit:
 			return RequestError.body_size_limit_exceeded(

@@ -11,14 +11,15 @@ Structured error placed on [`error`](C3Http.Response.md#property-error) when [`o
 | [`Kind`](#enum-Kind) | [`kind`](#property-kind) | `0` |
 | [`String`](https://docs.godotengine.org/en/stable/classes/class_string.html) | [`message`](#property-message) | `""` |
 | [`int`](https://docs.godotengine.org/en/stable/classes/class_int.html) | [`status`](#property-status) | `0` |
+| `HTTPRequest.Result` | [`result`](#property-result) | `9` |
 
 ## Methods
 
 | Returns | Signature |
 |---------|-----------|
-| **C3Http.RequestError** | <code><a href="#method-transport">transport</a>(p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>)</code> |
+| **C3Http.RequestError** | <code><a href="#method-transport">transport</a>(p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>, p_result: HTTPRequest.Result = 4)</code> |
 | **C3Http.RequestError** | <code><a href="#method-timed_out">timed_out</a>(p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>)</code> |
-| **C3Http.RequestError** | <code><a href="#method-client_error">client_error</a>(p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>)</code> |
+| **C3Http.RequestError** | <code><a href="#method-client_error">client_error</a>(p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>, p_result: HTTPRequest.Result = 9)</code> |
 | **C3Http.RequestError** | <code><a href="#method-cancelled">cancelled</a>(p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>)</code> |
 | **C3Http.RequestError** | <code><a href="#method-body_size_limit_exceeded">body_size_limit_exceeded</a>(p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>)</code> |
 
@@ -57,13 +58,22 @@ Human-readable description. Never empty.
 
 HTTP status code, or `0` when not applicable.
 
+<a id="property-result"></a>
+
+### <code>HTTPRequest.Result result = 9</code>
+
+The equivalent `HTTPRequest.Result` code, matching what the native `HTTPRequest` node would report for the same failure. [`kind`](#property-kind) stays the broad control-flow category; this carries the specific cause. For `HTTP` errors this is `RESULT_SUCCESS` (native reports a non-2xx response as success, with the status in `response_code`) unless the redirect budget was exhausted.
+
 ## Method Descriptions
 
 <a id="method-transport"></a>
 
 ### <code>transport</code>
 
-<pre><code>func transport(p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>) -> C3Http.RequestError:</code></pre>
+<pre><code>func transport(
+    p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>,
+    p_result: HTTPRequest.Result = 4
+) -> C3Http.RequestError:</code></pre>
 
 Builds an error for a transport-level failure with no usable HTTP response.
 
@@ -79,7 +89,10 @@ Builds an error for a request that received no response before the timeout.
 
 ### <code>client_error</code>
 
-<pre><code>func client_error(p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>) -> C3Http.RequestError:</code></pre>
+<pre><code>func client_error(
+    p_message: <a href="https://docs.godotengine.org/en/stable/classes/class_string.html">String</a>,
+    p_result: HTTPRequest.Result = 9
+) -> C3Http.RequestError:</code></pre>
 
 Builds an error for a request rejected before being sent.
 

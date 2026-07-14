@@ -39,7 +39,7 @@ python scripts/generate_api_docs.py --outer-class C3Http
 
 ## Architecture
 
-The addon is a single script: [c3_http_request/c3_http_request.gd](c3_http_request/c3_http_request.gd).
+The addon is two scripts: [c3_http_request/c3_http_request.gd](c3_http_request/c3_http_request.gd) (the `C3Http` client) and [c3_http_request/c3_http_request_node.gd](c3_http_request/c3_http_request_node.gd) (`C3HTTPRequest`, a `Node` that is a drop-in replacement for the native `HTTPRequest`, wrapping `C3Http` with a static process-wide `Session` pool shared by all instances; results via the `request_completed` signal, whose `result` is taken verbatim from `RequestError.result`).
 
 **`C3Http`** — No `extends`, no `@tool`. Public surface:
 
@@ -53,7 +53,7 @@ HTTP methods use Godot's native `HTTPClient.Method` enum (e.g. `HTTPClient.METHO
 
 - `Options` — `timeout`, `body_size_limit`, `download_chunk_size`, `accept_gzip`, `max_redirects`, `use_threads` (run the loop on a background thread, marshaling callbacks back to the main thread), `download_file`, `tls_options`, `http_proxy_host`, `http_proxy_port`, `https_proxy_host`, `https_proxy_port`, `cancellation_token`, `on_sse_event` (SSE streaming sink), `on_progress` (download progress sink), `on_status_changed` (HTTPClient status sink), `session` (connection pool for keep-alive reuse)
 - `Response` — `ok: bool`, `error: RequestError`, `status: int`, `headers: PackedStringArray`, `body: PackedByteArray`, `text: String` (decoded body, lazy-cached), `json: Variant` (lazy-parsed JSON, `null` on parse failure), `sse_retry_ms: int` (server's SSE `retry:` backoff, `-1` if none)
-- `RequestError` — `Kind` enum (`TRANSPORT`, `HTTP`, `CLIENT`, `CANCELLED`, `TIMEOUT`, `BODY_SIZE_LIMIT_EXCEEDED`), `kind`, `message`, `status`, factory methods, `_to_string()`
+- `RequestError` — `Kind` enum (`TRANSPORT`, `HTTP`, `CLIENT`, `CANCELLED`, `TIMEOUT`, `BODY_SIZE_LIMIT_EXCEEDED`), `kind`, `message`, `status`, `result` (the equivalent `HTTPRequest.Result` code; `kind` stays broad, `result` carries the specific cause), factory methods, `_to_string()`
 - `CancellationToken` — `cancel()`, `is_cancelled()`
 - `Session` — connection pool for keep-alive reuse; `max_connections_per_host=6`, `idle_timeout=60.0`, `checkout(key)`/`checkin(key, client)` (mutex-protected, LIFO), `close()` (drains pool), `prune()` (evicts expired entries)
 - `_Stub` — builder returned by `Mock.stub()`; configures a canned response via `ok()`, `fail()`, or `returns()`
@@ -62,7 +62,7 @@ HTTP methods use Godot's native `HTTPClient.Method` enum (e.g. `HTTPClient.METHO
 
 **Transport** is Godot's `HTTPClient` (a `RefCounted`), created fresh per call inside `_Impl.request()` or checked out from the `Session` pool when `Options.session` is set. The polling loop's single yield point is `_pump()`: in the default cooperative mode it yields to `SceneTree.process_frame` via `Engine.get_main_loop()` (no scene tree membership required from the caller); when `Options.use_threads` is set, `_Impl.request()` runs on a worker `Thread` and `_pump()` becomes a synchronous `OS.delay_usec()` so the coroutine runs straight through off the main thread.
 
-**Tests** are in [tests/](tests/) using the GUT framework (in [addons/gut/](addons/gut/)). Each file covers a focused area: `test_public_api.gd` (public API and types), `test_mock.gd` (Mock lifecycle, stubs, call recording), `test_sse_parsing.gd`, `test_url_and_routing.gd`, `test_compression.gd`, `test_headers.gd`, `test_redirect_behavior.gd`, `test_download_file_cleanup.gd`, `test_sse_stream.gd` (SSE streaming integration against a loopback server), `test_session.gd` (Session pool unit tests), `test_session_live.gd` (keep-alive integration tests against loopback servers). `TestableImpl` inside `tests/test_public_api.gd` overrides `request()` so no real HTTP calls are made.
+**Tests** are in [tests/](tests/) using the GUT framework (in [addons/gut/](addons/gut/)). Each file covers a focused area: `test_public_api.gd` (public API and types), `test_mock.gd` (Mock lifecycle, stubs, call recording), `test_sse_parsing.gd`, `test_url_and_routing.gd`, `test_compression.gd`, `test_headers.gd`, `test_redirect_behavior.gd`, `test_download_file_cleanup.gd`, `test_sse_stream.gd` (SSE streaming integration against a loopback server), `test_session.gd` (Session pool unit tests), `test_session_live.gd` (keep-alive integration tests against loopback servers), `test_result_codes.gd` (`RequestError.result` mapping, unit + live loopback), `test_node_wrapper.gd` (the `C3HTTPRequest` node, using `HangingImpl`/`CallbackImpl` doubles plus a live pool-reuse test). `TestableImpl` inside `tests/test_public_api.gd` overrides `request()` so no real HTTP calls are made.
 
 ## GDScript Style Guide
 
